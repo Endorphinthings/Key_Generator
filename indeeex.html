@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Key Generator</title>
+      <style>
+    @font-face {
+      font-family: 'PlateletCustom';
+      src: url('platelet.ttf') format('truetype');
+    }
+    body, button, #fixBtn {
+      font-family: 'PlateletCustom', monospace;
+      letter-spacing: 0.05em;
+    }
+    body { margin: 0; min-height: 100vh; overflow: hidden; display: flex; justify-content: center; align-items: center; background: #0d0e11; color: #000; }
+    .box { text-align: left; position: relative; z-index: 2; padding: 26px 30px; border-radius: 6px; backdrop-filter: blur(2px); }
+    h3 { font-size: 2.1rem; margin: 0 0 12px 0; -webkit-text-stroke: 0.9px currentColor; }
+    input[type="text"] {
+      font-family: 'PlateletCustom', monospace;
+      letter-spacing: 0.06em;
+      font-weight: 400;
+      -webkit-text-stroke: 0px;
+      padding: 12px 14px;
+      width: 390px;
+      font-size: 1.35rem;
+      border: 1.5px solid #777;
+      background: rgba(255,255,255,0.92);
+      color: #111;
+      display: block;
+      outline: none;
+    }
+    body.dark input[type="text"] { background: rgba(22,23,26,0.92); color: #f4f4f5; border-color: #444; }
+    p, #keyOutput {
+      font-family: 'PlateletCustom', monospace;
+      letter-spacing: 0.06em;
+      font-weight: 400;
+      -webkit-text-stroke: 0px;
+      margin: 14px 0 0 0;
+      font-size: 1.3rem;
+    }
+    #c { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+    #controls { position: fixed; top: 14px; left: 14px; z-index: 20; display: flex; flex-direction: column; gap: 10px; font-size: 1.15rem; }
+    .row { display: flex; align-items: center; gap: 10px; }
+    #bulbColor { width: 36px; height: 28px; padding: 0; border: 1px solid #888; background: none; cursor: pointer; }
+    #bulbBright { width: 120px; cursor: pointer; transform-origin: left center; }
+    #fixBtn { position: fixed; top: 14px; right: 14px; z-index: 20; display: none; font-size: 1.1rem; padding: 8px 14px; cursor: pointer; background: #222; color: #eee; border: 1px solid #555; }
+    #mathHud { position: fixed; bottom: 12px; left: 14px; z-index: 20; font-size: 0.92rem; line-height: 1.45; opacity: 0.78; pointer-events: none; white-space: pre; }
+  </style>
+
+
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="controls">
+    <div class="row"><label for="bulbColor">Colour:</label><input type="color" id="bulbColor" value="#ffdf73"></div>
+    <div class="row"><label for="bulbBright">Brightness:</label><input type="range" id="bulbBright" min="0" max="100" value="80"><span id="brightVal">80%</span></div>
+  </div>
+  <button id="fixBtn" onclick="resetBulb()">Reset Scene</button>
+  <div id="mathHud"></div>
+  <div class="box" id="uiBox">
+    <h3>Key Generator</h3>
+    <input type="text" id="emailInput" placeholder="Type any email..." oninput="updateKey()">
+    <p id="keyRow">Key: <strong id="keyOutput">-</strong></p>
+  </div>
+  <script>
+    const c = document.getElementById('c'), ctx = c.getContext('2d'), fixBtn = document.getElementById('fixBtn'), uiBox = document.getElementById('uiBox'), mathHud = document.getElementById('mathHud');
+    const colorInput = document.getElementById('bulbColor'), brightInput = document.getElementById('bulbBright'), brightVal = document.getElementById('brightVal'), keyOutEl = document.getElementById('keyOutput');
+    let w = c.width = innerWidth, h = c.height = innerHeight, on = true, broken = false, shattered = false, shake = 0;
+    let lx = null, ly = null, down = null, bulb = null, shards = [], sparks = [], pts = [], motes = [], splats = [], salt = [];
+    let slamStress = 0, barBroken = false, overload = 0, barFall = null, holdingSlider = false, lastSlamSfx = 0, thermal = 0.8, lastSaltSfx = 0;
+    let bulbInWeb = false, bulbEaten = false, spider = null;
+    const N = 14, L = 10.5, R = 18;
+ let audioCtx = null, humOsc = null, humGain = null;
+    function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+    function tone(type, f1, f2, dur, gain) {
+      initAudio(); const t = audioCtx.currentTime, o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + dur + 0.01);
+    }
+    function noise(dur, freq, gain, delay) {
+      initAudio(); const t = audioCtx.currentTime + (delay || 0), len = Math.floor(audioCtx.sampleRate * dur);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) { const env = Math.exp(-i / (len * 0.3)); d[i] = (Math.random() * 2 - 1) * env; }
+      const src = audioCtx.createBufferSource(), g = audioCtx.createGain();
+      g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur); src.buffer = buf;
+      if (freq) { const f = audioCtx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; src.connect(f); f.connect(g); } else src.connect(g);
+      g.connect(audioCtx.destination); src.start(t);
+    }
+    const sfxKey = k => tone('triangle', (k === 'Backspace' || k === ' ') ? 420 : 620 + (Math.random() - 0.5) * 140, 110, 0.026, 0.14);
+    const sfxClick = () => tone('triangle', 900, 180, 0.035, 0.18);
+    const sfxSlam = snap => tone(snap ? 'sawtooth' : 'sine', snap ? 220 : 140, 35, snap ? 0.19 : 0.1, snap ? 0.35 : 0.22);
+    const sfxSpark = () => noise(0.12, 2400, 0.35, 0);
+    const sfxSalt = () => noise(0.04, 5200, 0.07, 0);
+    const sfxCrunch = () => { noise(0.06, 950, 0.28, 0); noise(0.06, 1250, 0.28, 0.08); noise(0.06, 1550, 0.28, 0.16); };
+    function sfxShatter(big) {
+      noise(0.55, 0, big ? 0.48 : 0.32, 0); if (big) tone('sawtooth', 110, 28, 0.36, 0.4);
+      for (let i = 0; i < 8; i++) { initAudio(); const t = audioCtx.currentTime + Math.random() * 0.16, o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(2200 + Math.random() * 3400, t); g.gain.setValueAtTime(0.07, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09); o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + 0.1); }
+    }
+    function startHum() { initAudio(); if (humOsc) return; humOsc = audioCtx.createOscillator(); humGain = audioCtx.createGain(); humOsc.type = 'sawtooth'; humOsc.frequency.value = 60; humGain.gain.value = 0.02; humOsc.connect(humGain); humGain.connect(audioCtx.destination); humOsc.start(); }
+    function stopHum() { if (humOsc) { try { humOsc.stop(); } catch (e) {} humOsc = null; humGain = null; } }
+              let shaker = { x: 0, y: 0, ang: 0, shakeT: 0, sprinkled: false };
+       function sprinkleSalt() {
+      const r = keyOutEl.getBoundingClientRect();
+      shaker.shakeT = 28;
+      const sx = r.left + 135, sy = r.top - 52;
+      for (let i = 0; i < 4000; i++) {
+        const tx = r.left - 65 + Math.random() * Math.max(430, r.width + 130);
+        const ty = r.bottom + 18 - Math.random() * 68;
+        salt.push({ x: sx + (Math.random() - 0.5) * 48, y: sy + (Math.random() - 0.5) * 32, vx: (tx - sx) * 0.062 + (Math.random() - 0.5) * 5.4, vy: 1.3 + Math.random() * 3.8, floorY: ty, settled: false, sz: 2.3 + Math.random() * 1.6 });
+      }
+      if (salt.length > 16000) salt.splice(0, salt.length - 16000);
+      sfxSalt();
+    }
+
+    function drawSaltShaker() {
+      const b = uiBox.getBoundingClientRect(), r = keyOutEl.getBoundingClientRect();
+      const active = shaker.shakeT > 0;
+      if (active) shaker.shakeT--;
+      const thrust = active ? Math.sin(shaker.shakeT * 1.9) * 12 : 0;
+      const tx = active ? (r.left + 145 + Math.cos(2.35) * thrust) : (b.right + 36);
+      const ty = active ? (r.top - 58 + Math.sin(2.35) * thrust) : (b.bottom - 28);
+      const tang = active ? 2.35 : 0;
+      if (!shaker.x) { shaker.x = tx; shaker.y = ty; }
+      shaker.x += (tx - shaker.x) * 0.22;
+      shaker.y += (ty - shaker.y) * 0.22;
+      shaker.ang += (tang - shaker.ang) * 0.22;
+
+      ctx.save();
+      ctx.translate(shaker.x, shaker.y);
+      ctx.rotate(shaker.ang);
+      ctx.beginPath();
+      ctx.moveTo(-11, -14); ctx.lineTo(11, -14); ctx.lineTo(14, 22); ctx.quadraticCurveTo(14, 26, 10, 26);
+      ctx.lineTo(-10, 26); ctx.quadraticCurveTo(-14, 26, -14, 22); ctx.closePath();
+      ctx.fillStyle = 'rgba(215, 232, 245, 0.28)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.fillRect(-11.5, -2, 23, 26);
+      ctx.fillStyle = '#94a3b8'; ctx.fillRect(-11, -20, 22, 6);
+      ctx.beginPath(); ctx.arc(0, -20, 11, Math.PI, 0); ctx.fillStyle = '#cbd5e1'; ctx.fill();
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-5, -26, 2, 2); ctx.fillRect(-1, -27, 2, 2); ctx.fillRect(3, -26, 2, 2);
+      ctx.restore();
+
+    }
+function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }; }
+    function thermalColor(rgb, th) {
+      const heat = Math.min(1, th / 0.85), over = Math.max(0, (th - 1.0) / 2.2), rf = 0.45 + 0.55 * heat;
+      return { r: Math.min(255, Math.round(rgb.r * rf + over * 255)), g: Math.min(255, Math.round(rgb.g * Math.pow(heat, 1.45) + over * 255)), b: Math.min(255, Math.round(rgb.b * Math.pow(heat, 2.1) + over * 255)) };
+    }
+    function getWebs() { return [{ cx: w, cy: 0, r: 220, a0: Math.PI * 0.5, a1: Math.PI }, { cx: w, cy: h, r: 220, a0: Math.PI, a1: Math.PI * 1.5 }, { cx: 0, cy: h, r: 210, a0: Math.PI * 1.5, a1: Math.PI * 2 }]; }
+    function initSpider() {
+      const sx = w - 95, sy = 95;
+      spider = { x: sx, y: sy, tx: sx, ty: sy, ang: Math.PI * 0.75, alive: true, legs: Array.from({ length: 8 }, (_, i) => { const side = i < 4 ? -1 : 1, idx = i % 4, restA = (idx - 1.5) * 0.42 + side * 1.35, fx = sx + Math.cos(restA) * 34, fy = sy + Math.sin(restA) * 34; return { side, idx, restA, fx, fy, sx, sy, gx: sx, gy: sy, t: 1 }; }) };
+    }
+    function applyRoomLight(bx, by, th) {
+      bx = bx || w / 2; by = by || 150; th = (th === undefined) ? thermal : th;
+      const b = barBroken ? Math.min(301, Math.round(100 + overload * 202)) : Number(brightInput.value);
+      brightVal.textContent = b + (barBroken ? '%!' : '%'); brightVal.style.color = barBroken ? '#e11d48' : '';
+      const rgb = thermalColor(hexToRgb(colorInput.value), th);
+      if (shattered || th < 0.015) {
+        document.body.classList.add('dark'); document.body.style.background = '#0d0e11'; document.body.style.color = '#e5e5e5'; uiBox.style.boxShadow = '0 14px 35px rgba(0,0,0,0.75)';
+      } else {
+        document.body.classList.remove('dark'); const p = Math.min(1.85, th);
+        const cr = Math.min(255, Math.round(24 + (195 + rgb.r * 0.22) * p)), cg = Math.min(255, Math.round(25 + (195 + rgb.g * 0.22) * p)), cb = Math.min(255, Math.round(28 + (195 + rgb.b * 0.22) * p));
+        const mr = Math.min(255, Math.round(16 + (115 + rgb.r * 0.1) * p)), mg = Math.min(255, Math.round(17 + (115 + rgb.g * 0.1) * p)), mb = Math.min(255, Math.round(20 + (115 + rgb.b * 0.1) * p));
+        document.body.style.background = 'radial-gradient(circle at ' + bx + 'px ' + by + 'px, rgb(' + cr + ',' + cg + ',' + cb + ') 0%, rgb(' + mr + ',' + mg + ',' + mb + ') 42%, rgb(15,16,20) 100%)';
+        document.body.style.color = p < 0.42 ? '#e5e5e5' : '#111';
+        const boxR = uiBox.getBoundingClientRect(), cx = boxR.left + boxR.width / 2, cy = boxR.top + boxR.height / 2, dist = Math.max(80, Math.hypot(cx - bx, cy - by));
+        const sx = (((cx - bx) / dist) * (2600 / dist)).toFixed(1), sy = (((cy - by) / dist) * (2600 / dist)).toFixed(1), blur = 18 + dist * 0.05, alpha = Math.min(0.75, 0.25 + p * 0.3);
+        uiBox.style.boxShadow = sx + 'px ' + sy + 'px ' + blur + 'px rgba(0,0,0,' + alpha + ')';
+      }
+    }
+ function resetBulb() {
+      stopHum(); broken = shattered = barBroken = holdingSlider = bulbInWeb = bulbEaten = false; on = true; shake = 0; slamStress = 0; overload = 0; thermal = 0.8;
+      shards = []; sparks = []; splats = []; salt = []; bulb = null; barFall = null; document.body.style.transform = ''; fixBtn.style.display = 'none';
+      brightInput.disabled = false; brightInput.value = 80; brightInput.style.cssText = '';
+      pts = Array.from({ length: N }, (_, i) => ({ x: w / 2 + i * 1.8, y: i * L, ox: w / 2, oy: i * L }));
+      motes = Array.from({ length: 34 }, () => ({ x: Math.random() * w, y: Math.random() * h * 0.75, vx: (Math.random() - 0.5) * 0.25, vy: -0.08 - Math.random() * 0.2, r: 0.7 + Math.random() * 1.4, ph: Math.random() * 6.28 }));
+      initSpider(); applyRoomLight();
+    }
+    resetBulb();
+    onresize = () => { w = c.width = innerWidth; h = c.height = innerHeight; pts[0].x = pts[0].ox = w / 2; };
+    function snapSliderBar() {
+      if (barBroken || shattered) return;
+      barBroken = true; holdingSlider = false; brightInput.disabled = true; shake = 12; sfxSlam(true); sfxSpark(); startHum();
+      const rect = brightInput.getBoundingClientRect(); barFall = { x: rect.left, y: rect.top, vx: 5, vy: -3.5, rot: 0, vr: 0.16 };
+      for (let i = 0; i < 16; i++) sparks.push({ x: rect.right, y: rect.top + 10, vx: (Math.random() - 0.2) * 8, vy: (Math.random() - 0.5) * 8, life: 1 });
+    }
+    brightInput.addEventListener('mousedown', () => { initAudio(); holdingSlider = true; });
+    brightInput.addEventListener('input', () => applyRoomLight());
+    function breakBulb(vx, vy) {
+      broken = true; sfxSpark(); const tip = pts[N - 1], prev = pts[N - 2];
+      const bvx = (tip.x - prev.x) * 0.8 + vx * 0.55, bvy = (tip.y - prev.y) * 0.8 + vy * 0.45;
+      bulb = { x: tip.x, y: tip.y, vx: bvx, vy: bvy, ang: Math.atan2(tip.x - prev.x, tip.y - prev.y), va: (Math.random() - 0.5) * 0.25 };
+      for (let i = 0; i < 10; i++) sparks.push({ x: tip.x, y: tip.y, vx: (Math.random() - 0.5) * 7, vy: (Math.random() - 0.5) * 7, life: 1 });
+      pts[N - 1].ox += (Math.random() - 0.5) * 14;
+    }
+    function shatterBulb(x, y, ivx, explode, killSpider) {
+      x = x !== undefined ? x : bulb.x; y = y !== undefined ? y : h - 6; ivx = ivx !== undefined ? ivx : bulb.vx * 0.3;
+      stopHum(); sfxShatter(explode || killSpider); const rgb = thermalColor(hexToRgb(colorInput.value), thermal);
+      shattered = true; on = false; thermal = 0; shake = killSpider ? 42 : (explode ? 34 : 22);
+      if (killSpider && spider) {
+        spider.alive = false;
+        for (let i = 0; i < 24; i++) { const a = Math.random() * 6.283, spd = 3 + Math.random() * 14; splats.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd - 3, r: 3 + Math.random() * 8, col: i % 3 === 0 ? 'rgb(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ')' : '#221a28', stuck: false }); }
+      }
+      applyRoomLight(); fixBtn.style.display = 'block'; const count = explode ? 42 : 28;
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * 6.283, spd = (explode ? 4 : 2) + Math.random() * (explode ? 13 : 9);
+        const vy = explode ? Math.sin(a) * spd - 3 : -Math.abs(Math.sin(a) * spd) - 2;
+        shards.push({ x, y, vx: Math.cos(a) * spd + ivx, vy, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.45, sz: 4 + Math.random() * 7, glass: i < count - 6, rgb });
+      }
+    }
+    onmousemove = e => {
+      if (lx !== null) {
+        const vx = e.clientX - lx, vy = e.clientY - ly, spd = Math.hypot(vx, vy), cvx = Math.max(-28, Math.min(28, vx)), cvy = Math.max(-28, Math.min(28, vy));
+        if (holdingSlider && !barBroken && !shattered && Number(brightInput.value) >= 100 && vx > 18) {
+          slamStress += (vx - 15) * 0.024; shake = Math.max(shake, Math.min(9, vx * 0.25));
+          const tx = Math.min(10, vx * 0.3), ty = (Math.random() - 0.5) * 4, rot = slamStress * 10;
+          brightInput.style.transform = 'translate(' + tx + 'px, ' + ty + 'px) rotate(' + rot + 'deg)';
+          if (performance.now() - lastSlamSfx > 120) { sfxSlam(false); lastSlamSfx = performance.now(); }
+          if (slamStress >= 1) snapSliderBar();
+        }
+        if (!broken && !shattered) {
+          const b = pts[N - 1];
+          if (spd > 36 && Math.hypot(e.clientX - b.x, e.clientY - b.y) < R + 22) breakBulb(cvx, cvy);
+          else for (let i = 1; i < N; i++) { const hit = i === N - 1 ? R + 16 : 18, d = Math.hypot(e.clientX - pts[i].x, e.clientY - pts[i].y); if (d < hit) { const f = (1 - d / hit) * 0.7; pts[i].ox -= cvx * f; pts[i].oy -= cvy * f; } }
+        }
+        let swept = false;
+        for (const g of salt) {
+          const d = Math.hypot(e.clientX - g.x, e.clientY - g.y);
+          if (d < 24) {
+            const push = (1 - d / 24) * 0.55;
+            g.vx += cvx * push + (Math.random() - 0.5) * 2.5;
+            g.vy += cvy * push - 1.4;
+            g.settled = false; g.floorY = h - 3 - Math.random() * 5; swept = true;
+          }
+        }
+        if (swept && spd > 4 && performance.now() - lastSaltSfx > 90) { sfxSalt(); lastSaltSfx = performance.now(); }
+      }
+      lx = e.clientX; ly = e.clientY;
+    };
+    onmousedown = e => down = { x: e.clientX, y: e.clientY };
+    onmouseup = e => {
+      holdingSlider = false;
+      if (!shattered && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10) {
+        const b = bulbEaten && spider ? { x: spider.x, y: spider.y - 8 } : (broken && bulb ? bulb : pts[N - 1]);
+        if (Math.hypot(e.clientX - b.x, e.clientY - (b.y + 8)) <= R + 18) { on = !on; sfxClick(); if (!broken) pts[N - 1].ox += (Math.random() - 0.5) * 10; }
+      }
+      down = null;
+    };
+    function drawWebs() {
+      ctx.save(); ctx.strokeStyle = 'rgba(220, 230, 240, 0.22)'; ctx.lineWidth = 1;
+      for (const wb of getWebs()) {
+        for (let i = 0; i <= 9; i++) { const a = wb.a0 + (wb.a1 - wb.a0) * (i / 9); ctx.beginPath(); ctx.moveTo(wb.cx, wb.cy); ctx.lineTo(wb.cx + Math.cos(a) * wb.r, wb.cy + Math.sin(a) * wb.r); ctx.stroke(); }
+        for (let r = 1; r <= 7; r++) {
+          const rad = (wb.r / 7) * r; ctx.beginPath();
+          for (let i = 0; i <= 9; i++) { const a = wb.a0 + (wb.a1 - wb.a0) * (i / 9), x = wb.cx + Math.cos(a) * rad, y = wb.cy + Math.sin(a) * rad; if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    function updateAndDrawSpider(rgb, th) {
+      if (!spider || !spider.alive) return;
+      if (bulbInWeb && !bulbEaten && bulb) {
+        spider.tx = bulb.x; spider.ty = bulb.y + 10;
+        if (Math.hypot(spider.x - spider.tx, spider.y - spider.ty) < 22) { bulbEaten = true; bulbInWeb = false; sfxCrunch(); shake = 8; }
+      } else if (Math.hypot(spider.x - spider.tx, spider.y - spider.ty) < 18 || Math.random() < 0.008) {
+        const webs = getWebs(), wb = webs[Math.floor(Math.random() * webs.length)];
+        if (Math.random() < 0.72) { const a = wb.a0 + Math.random() * (wb.a1 - wb.a0), d = 35 + Math.random() * (wb.r - 55); spider.tx = wb.cx + Math.cos(a) * d; spider.ty = wb.cy + Math.sin(a) * d; }
+        else { spider.tx = 80 + Math.random() * (w - 160); spider.ty = 60 + Math.random() * (h - 120); }
+      }
+      const dx = spider.tx - spider.x, dy = spider.ty - spider.y, dist = Math.hypot(dx, dy);
+      if (dist > 3) {
+        let diff = Math.atan2(dy, dx) - spider.ang; while (diff > Math.PI) diff -= Math.PI * 2; while (diff < -Math.PI) diff += Math.PI * 2;
+        spider.ang += diff * 0.1; const spd = bulbInWeb ? 3.2 : 1.35; spider.x += Math.cos(spider.ang) * spd; spider.y += Math.sin(spider.ang) * spd;
+      }
+      for (const lg of spider.legs) {
+        const wa = spider.ang + lg.restA, reach = 32 + (lg.idx === 1 || lg.idx === 2 ? 7 : 0), idealX = spider.x + Math.cos(wa) * reach, idealY = spider.y + Math.sin(wa) * reach;
+        if (lg.t >= 1 && Math.hypot(lg.fx - idealX, lg.fy - idealY) > 19) { lg.sx = lg.fx; lg.sy = lg.fy; lg.gx = idealX + Math.cos(spider.ang) * 7; lg.gy = idealY + Math.sin(spider.ang) * 7; lg.t = 0; }
+        if (lg.t < 1) { lg.t = Math.min(1, lg.t + 0.16); lg.fx = lg.sx + (lg.gx - lg.sx) * lg.t; lg.fy = lg.sy + (lg.gy - lg.sy) * lg.t; }
+        const mx = (spider.x + lg.fx) * 0.5 + Math.cos(wa) * 10, my = (spider.y + lg.fy) * 0.5 + Math.sin(wa) * 10 - (lg.t < 1 ? Math.sin(lg.t * Math.PI) * 7 : 0);
+        ctx.beginPath(); ctx.moveTo(spider.x, spider.y); ctx.quadraticCurveTo(mx, my, lg.fx, lg.fy); ctx.strokeStyle = '#18161c'; ctx.lineWidth = 2.1; ctx.stroke();
+      }
+      ctx.save(); ctx.translate(spider.x, spider.y); ctx.rotate(spider.ang);
+      const swell = bulbEaten ? 1 + overload * 0.55 : 1;
+      ctx.beginPath(); ctx.ellipse(-13 * swell, 0, 13 * swell, 10 * swell, 0, 0, 6.283); ctx.fillStyle = '#1b1920'; ctx.fill();
+      if (bulbEaten && th > 0.015) { ctx.fillStyle = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.95, 0.25 + th * 0.55) + ')'; ctx.fill(); }
+      ctx.strokeStyle = '#0c0b0e'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(3, 0, 7.5, 6.5, 0, 0, 6.283); ctx.fillStyle = '#232029'; ctx.fill();
+      ctx.fillStyle = bulbEaten && th > 0.015 ? '#fff' : '#d946ef'; ctx.fillRect(8, -3, 2, 2); ctx.fillRect(8, 1, 2, 2); ctx.restore();
+    }
+    function drawLightAndBulb(bx, by, bang, rgb, th, hideBulb) {
+      const gx = bx + Math.sin(bang) * (hideBulb ? 0 : 16), gy = by + Math.cos(bang) * (hideBulb ? 0 : 16);
+      if (th > 0.015) {
+        ctx.save(); ctx.globalCompositeOperation = 'screen';
+        if (!hideBulb) {
+          ctx.save(); ctx.translate(gx, gy); ctx.rotate(-bang);
+          const coneH = 320 + th * 240, coneW = 220 + th * 150, cg = ctx.createLinearGradient(0, -8, 0, coneH);
+          cg.addColorStop(0, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.48, 0.06 + th * 0.24) + ')');
+          cg.addColorStop(0.45, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.22, th * 0.11) + ')');
+          cg.addColorStop(1, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0)');
+          ctx.fillStyle = cg; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(14, 0); ctx.lineTo(coneW, coneH); ctx.lineTo(-coneW, coneH); ctx.closePath(); ctx.fill(); ctx.restore();
+        }
+        for (const m of motes) {
+          m.x += m.vx + Math.sin(performance.now() * 0.001 + m.ph) * 0.12; m.y += m.vy; if (m.y < 0) { m.y = h * 0.75; m.x = Math.random() * w; }
+          const d = Math.hypot(m.x - gx, m.y - gy), atten = Math.max(0, 1 - d / (240 + th * 160));
+          if (atten > 0.02) { ctx.fillStyle = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + (atten * Math.min(0.75, th * 0.55)) + ')'; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, 6.283); ctx.fill(); }
+        }
+        const rad = 85 + th * 220, g = ctx.createRadialGradient(gx, gy, 1, gx, gy, rad);
+        g.addColorStop(0, 'rgba(255,255,255,' + Math.min(0.98, 0.25 + th * 0.6) + ')');
+        g.addColorStop(0.18, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.88, 0.2 + th * 0.52) + ')');
+        g.addColorStop(0.55, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.38, th * 0.22) + ')');
+        g.addColorStop(1, 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, gy, rad, 0, 6.283); ctx.fill(); ctx.restore();
+        const br = uiBox.getBoundingClientRect(), corners = [{ x: br.left, y: br.top }, { x: br.right, y: br.top }, { x: br.right, y: br.bottom }, { x: br.left, y: br.bottom }];
+        let minA = Infinity, maxA = -Infinity, p1 = corners[0], p2 = corners[1];
+        for (const pt of corners) { const a = Math.atan2(pt.y - gy, pt.x - gx); if (a < minA) { minA = a; p1 = pt; } if (a > maxA) { maxA = a; p2 = pt; } }
+        const ext = 1400, e1 = { x: p1.x + Math.cos(minA) * ext, y: p1.y + Math.sin(minA) * ext }, e2 = { x: p2.x + Math.cos(maxA) * ext, y: p2.y + Math.sin(maxA) * ext };
+        const sg = ctx.createLinearGradient(gx, gy, (e1.x + e2.x) / 2, (e1.y + e2.y) / 2);
+        sg.addColorStop(0, 'rgba(0,0,0,' + Math.min(0.32, th * 0.22) + ')'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(e1.x, e1.y); ctx.lineTo(e2.x, e2.y); ctx.lineTo(p2.x, p2.y); ctx.closePath(); ctx.fill();
+      }
+      if (hideBulb) return;
+      ctx.save(); ctx.translate(bx, by); ctx.rotate(-bang); const sc = 1 + overload * 0.16; ctx.scale(sc, sc);
+      const sg = ctx.createLinearGradient(-7, -14, 7, -14); sg.addColorStop(0, '#181818'); sg.addColorStop(0.45, '#525252'); sg.addColorStop(1, '#181818');
+      ctx.fillStyle = sg; ctx.fillRect(-7, -14, 14, 10); ctx.fillStyle = '#b89748'; ctx.fillRect(-6, -4, 12, 6);
+      ctx.beginPath(); ctx.moveTo(-6, 2); ctx.bezierCurveTo(-6, 8, -17, 11, -17, 21); ctx.arc(0, 21, 17, Math.PI, 0, true); ctx.bezierCurveTo(17, 11, 6, 8, 6, 2); ctx.closePath();
+      ctx.fillStyle = th > 0.015 ? 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + Math.min(0.88, 0.14 + th * 0.45) + ')' : 'rgba(130,145,160,0.2)'; ctx.fill();
+      ctx.lineWidth = 1.4; ctx.strokeStyle = th > 0.015 ? 'rgba(255,255,255,' + Math.min(0.92, 0.35 + th * 0.4) + ')' : 'rgba(180,190,200,0.4)'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-4, 16); ctx.lineTo(-2, 13); ctx.lineTo(0, 16); ctx.lineTo(2, 13); ctx.lineTo(4, 16);
+      ctx.strokeStyle = th > 0.015 ? 'rgba(255,255,255,' + Math.min(1, 0.4 + th) + ')' : '#4a4a4a'; ctx.lineWidth = th > 0.015 ? 2.1 : 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(-8, 18, 2.1, 6.8, -0.35, 0, 6.283); ctx.fillStyle = 'rgba(255,255,255,0.48)'; ctx.fill(); ctx.restore();
+    }
+    (function loop() {
+      if (!barBroken) { slamStress = Math.max(0, slamStress - 0.015); if (slamStress === 0) brightInput.style.transform = ''; }
+      if (barBroken && barFall) {
+        barFall.vy += 0.55; barFall.x += barFall.vx; barFall.y += barFall.vy; barFall.rot += barFall.vr;
+        brightInput.style.position = 'fixed'; brightInput.style.left = barFall.x + 'px'; brightInput.style.top = barFall.y + 'px'; brightInput.style.transform = 'rotate(' + barFall.rot + 'rad)';
+        if (barFall.y > h + 60) barFall = null;
+      }
+      if (barBroken && !shattered) {
+        overload += 0.0085; shake = Math.max(shake, overload * 14);
+        if (humOsc && humGain) { humOsc.frequency.value = 60 + overload * 260; humGain.gain.value = 0.03 + overload * 0.14; }
+        const srcPt = bulbEaten && spider ? spider : (bulbInWeb && bulb ? bulb : pts[N - 1]);
+        if (Math.random() < 0.45) sparks.push({ x: srcPt.x + (Math.random() - 0.5) * 16, y: srcPt.y + 8, vx: (Math.random() - 0.5) * 9, vy: (Math.random() - 0.5) * 9, life: 1 });
+        if (Math.round(100 + overload * 202) >= 301) { if (!broken) pts[N - 1].oy += 12; shatterBulb(srcPt.x, srcPt.y + 8, 0, true, bulbEaten); }
+      }
+      const targetTh = (!on || shattered) ? 0 : (Number(brightInput.value) / 100) + overload * 2.2;
+      thermal += (targetTh - thermal) * (targetTh > thermal ? 0.18 : 0.09);
+      if (shake > 0.2) { const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake; document.body.style.transform = 'translate(' + sx + 'px, ' + sy + 'px)'; shake *= 0.88; }
+      else if (shake > 0) { shake = 0; document.body.style.transform = ''; }
+      for (let i = 1; i < N; i++) {
+        const p = pts[i], vx = p.x - p.ox, vy = p.y - p.oy, spd = Math.hypot(vx, vy), drag = Math.max(0.92, 0.992 - spd * 0.0018);
+        p.ox = p.x; p.oy = p.y; p.x += vx * drag; p.y += vy * drag + (!broken && !shattered && i === N - 1 ? 0.68 : 0.32);
+      }
+      for (let k = 0; k < 10; k++) {
+        pts[0].x = w / 2; pts[0].y = 0;
+        for (let i = 0; i < N - 1; i++) { const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.001, df = (L - d) / d * 0.5; if (i > 0) { a.x -= dx * df; a.y -= dy * df; } b.x += dx * df; b.y += dy * df; }
+        for (let i = 1; i < N - 1; i++) { pts[i].x += ((pts[i - 1].x + pts[i + 1].x) * 0.5 - pts[i].x) * 0.09; pts[i].y += ((pts[i - 1].y + pts[i + 1].y) * 0.5 - pts[i].y) * 0.09; }
+      }
+      ctx.clearRect(0, 0, w, h); drawWebs();
+      const tip = pts[N - 1], prev = pts[N - 2], cordAng = Math.atan2(tip.x - prev.x, tip.y - prev.y), rgb = thermalColor(hexToRgb(colorInput.value), thermal);
+      ctx.beginPath(); ctx.moveTo(pts[0].x, 0);
+      for (let i = 1; i < N - 1; i++) ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+      ctx.lineTo(tip.x, tip.y); ctx.strokeStyle = '#262626'; ctx.lineWidth = 2.6; ctx.stroke();
+      sparks = sparks.filter(s => s.life > 0);
+      for (const s of sparks) { s.x += s.vx; s.y += s.vy; s.vy += 0.3; s.life -= 0.06; ctx.fillStyle = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + s.life + ')'; ctx.fillRect(s.x, s.y, 3, 3); }
+      let bx = tip.x, by = tip.y, bang = cordAng;
+      if (!shattered) {
+        if (bulbEaten && spider) { bx = spider.x - Math.cos(spider.ang) * 13; by = spider.y - Math.sin(spider.ang) * 13; applyRoomLight(bx, by, thermal); drawLightAndBulb(bx, by, 0, rgb, thermal, true); }
+        else if (broken && bulb) {
+          if (!bulbInWeb) {
+            bulb.vy += 0.55; bulb.x += bulb.vx; bulb.y += bulb.vy; bulb.ang += bulb.va;
+            if (bulb.x < R) { bulb.x = R; bulb.vx *= -0.7; } if (bulb.x > w - R) { bulb.x = w - R; bulb.vx *= -0.7; }
+            for (const wb of getWebs()) { if (spider && spider.alive && Math.hypot(bulb.x - wb.cx, bulb.y - wb.cy) < wb.r - 15) { bulbInWeb = true; bulb.vx = 0; bulb.vy = 0; break; } }
+            if (!bulbInWeb && bulb.y + R >= h) shatterBulb();
+          }
+          if (!shattered) { bx = bulb.x; by = bulb.y; bang = bulb.ang; applyRoomLight(bx, by + 16, thermal); drawLightAndBulb(bx, by, bang, rgb, thermal, false); }
+        } else { applyRoomLight(bx, by + 16, thermal); drawLightAndBulb(bx, by, bang, rgb, thermal, false); }
+      } else { applyRoomLight(w / 2, 150, 0); }
+      updateAndDrawSpider(rgb, thermal);
+      for (const sp of splats) { if (!sp.stuck) { sp.vy += 0.42; sp.x += sp.vx; sp.y += sp.vy; if (sp.y >= h - 3 || sp.x <= 3 || sp.x >= w - 3) sp.stuck = true; } ctx.fillStyle = sp.col; ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r, 0, 6.283); ctx.fill(); }
+      for (const s of shards) {
+        s.vy += 0.45; s.x += s.vx; s.y += s.vy; s.rot += s.vr; if (s.y > h - 3) { s.y = h - 3; s.vy *= -0.35; s.vx *= 0.82; s.vr *= 0.7; }
+        ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.rot);
+        if (s.glass) { ctx.beginPath(); ctx.moveTo(-s.sz, -s.sz / 2); ctx.lineTo(s.sz, 0); ctx.lineTo(-s.sz / 3, s.sz); ctx.closePath(); ctx.fillStyle = 'rgba(' + s.rgb.r + ',' + s.rgb.g + ',' + s.rgb.b + ',0.55)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1; ctx.stroke(); }
+        else { ctx.fillStyle = '#333'; ctx.fillRect(-4, -3, 8, 6); }
+        ctx.restore();
+      }
+      for (const g of salt) {
+        if (!g.settled) {
+          g.vy += 0.28; g.x += g.vx; g.y += g.vy; g.vx *= 0.94;
+          if (g.y >= g.floorY) { g.y = g.floorY; g.vy = 0; g.vx = 0; g.settled = true; }
+        }
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.94)'; ctx.fillRect(g.x, g.y, g.sz, g.sz);
+      } drawSaltShaker();
+      const omega = ((tip.x - tip.ox) / (N * L)) * 60, tension = (0.085 * (9.81 * Math.cos(cordAng) + 0.15 * omega * omega)).toFixed(2);
+      const kelvin = shattered || thermal < 0.01 ? 293 : Math.round(900 + thermal * 2150), distM = (Math.hypot(w / 2 - bx, h / 2 - (by + 16)) / 320).toFixed(2);
+      const lux = shattered ? '0.0' : ((thermal * 850) / Math.max(0.15, distM * distM)).toFixed(1);
+      const spState = !spider.alive ? 'EXPLODED' : (bulbEaten ? 'ATE BULB' : 'ACTIVE');
+      mathHud.textContent = 'θ = ' + (cordAng * 57.296).toFixed(1) + '° | ω = ' + omega.toFixed(2) + ' rad/s | T = ' + tension + ' N\nT_fil = ' + kelvin + ' K | E = ' + lux + ' lx | Spider: ' + spState;
+      requestAnimationFrame(loop);
+    })();
+    function md5(s) {
+      const rl = (v, n) => (v << n) | (v >>> (32 - n)), au = (x, y) => { const l = (x & 65535) + (y & 65535); return (((x >> 16) + (y >> 16) + (l >> 16)) << 16) | (l & 65535); };
+      const cm = (q, a, b, x, s, t) => au(rl(au(au(a, q), au(x, t)), s), b);
+      const u = unescape(encodeURIComponent(s)), l = u.length, nw = (((l + 8 - ((l + 8) % 64)) >> 6) + 1) << 4, w = Array(nw - 1).fill(0);
+      for (let i = 0; i < l; i++) w[i >> 2] |= u.charCodeAt(i) << ((i & 3) << 3);
+      w[l >> 2] |= 128 << ((l & 3) << 3); w[nw - 2] = l << 3; w[nw - 1] = l >>> 29;
+      let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+      const K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) | 0);
+      const S = "7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21".split(",").map(Number);
+      for (let k = 0; k < w.length; k += 16) {
+        let A = a, B = b, C = c, D = d;
+        for (let i = 0; i < 64; i++) {
+          let f, g;
+          if (i < 16) { f = (B & C) | ((~B) & D); g = i; } else if (i < 32) { f = (D & B) | ((~D) & C); g = ((i << 2) + i + 1) & 15; } else if (i < 48) { f = B ^ C ^ D; g = ((i << 1) + i + 5) & 15; } else { f = C ^ (B | (~D)); g = ((i << 3) - i) & 15; }
+          const t = D; D = C; C = B; const si = ((i >> 4) << 2) + (i & 3);
+          B = au(B, rl(au(au(A, f), au(K[i], w[k + g] || 0)), S[si])); A = t;
+        }
+        a = au(a, A); b = au(b, B); c = au(c, C); d = au(d, D);
+      }
+      let out = '';
+      for (const v of [a, b, c, d]) for (let i = 0; i < 4; i++) { const sh = i << 3; out += ('0' + ((v >>> sh) & 255).toString(16)).slice(-2); }
+      return out;
+    }
+    const hs = md5('terry.dooher@naturalmotion.com');
+    const emailEl = document.getElementById('emailInput');
+        emailEl.addEventListener('keydown', e => {
+      if (!e.repeat && e.key && (e.key.length === 1 || e.key === 'Backspace')) sfxKey(e.key);
+      if (e.key === 'Enter') generateKey();
+    });
+    function updateKey() {
+      if (!emailEl.value) {
+        document.getElementById('keyOutput').textContent = '-';
+        shaker.sprinkled = false;
+      }
+    }
+    function generateKey() {
+      const e = emailEl.value;
+      document.getElementById('keyOutput').textContent = e ? md5(e + hs) : '-';
+      if (e && !shaker.sprinkled) {
+        shaker.sprinkled = true;
+        sprinkleSalt();
+      }
+    }
+
+
+  </script>
+</body>
+</html>
+
